@@ -76,7 +76,7 @@ a { color: var(--blue); }
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sidebar { flex: none; width: 272px; display: flex; flex-direction: column; gap: 12px; padding: 14px 12px; background: var(--surface); border-right: 1px solid var(--line); margin-left: -272px; visibility: hidden; }
 .side-open .sidebar { margin-left: 0; visibility: visible; }
-.chat-list { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -4px; padding-inline: 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -4px; padding-inline: 4px; }
 .chat-list h2 { margin: 12px 8px 4px; font-size: .76rem; font-weight: 500; color: var(--muted); }
 .chat-list h2:first-child { margin-top: 0; }
 .chat-list .empty { padding: 8px; font-size: .86rem; color: var(--muted); }
@@ -102,6 +102,9 @@ a { color: var(--blue); }
 
 /* หน้าแรก */
 main { flex: 1; min-height: 0; overflow-y: auto; }
+/* ซ่อนแถบเลื่อน แต่ยังเลื่อนได้ตามปกติ */
+main, .chat-list { scrollbar-width: none; }
+main::-webkit-scrollbar, .chat-list::-webkit-scrollbar { display: none; }
 .welcome { max-width: 1040px; margin: 0 auto; padding: 36px 24px 28px; text-align: center; }
 .welcome h2 { font-size: clamp(1.4rem, 3.4vw, 2rem); font-weight: 600; line-height: 1.45; text-wrap: balance; }
 .lead { margin-top: 6px; color: var(--muted); }
