@@ -60,6 +60,8 @@
     const ready = server ? server.ready : !!settings[provider].key;
     $('keyDot').classList.toggle('ok', ready);
     const label = server ? 'หลังบ้านสำหรับผู้ดูแล' : ready ? `ตั้งค่า API key (ใช้ ${PROVIDERS[provider].name} อยู่)` : 'ตั้งค่า API key (ยังไม่ได้ใส่ key)';
+    // หลังบ้านมี key แล้ว ผู้ใช้ทั่วไปไม่ต้องเห็นปุ่มนี้ (ผู้ดูแลเข้าที่ /admin ได้เอง)
+    $('openSettings').hidden = !booted || !!(server && server.ready);
     $('openSettings').title = label;
     $('openSettings').setAttribute('aria-label', label);
   }

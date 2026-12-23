@@ -15,6 +15,7 @@
 2. ใช้ชื่อโปรเจกต์ `chatbot` (ต้องตรงกับ `name` ใน `wrangler.jsonc`) แล้วกด **Save and Deploy**
 3. เปิด Worker `chatbot` > **Settings** > **Variables and Secrets** > **Add** เลือกชนิด **Secret** ชื่อ `ADMIN_PASSWORD` ใส่รหัสผ่านอย่างน้อย 10 ตัว แล้วกด **Deploy**
 4. เปิด `https://<ที่อยู่เว็บ>/admin` เข้าสู่ระบบ ใส่ API key แล้วกด **บันทึก**
+   เมื่อมี key แล้ว ปุ่มรูปกุญแจบนหน้าเว็บจะหายไปเอง ครั้งต่อไปให้เปิด `/admin` โดยตรง
 
 หลังจากนั้นทุกครั้งที่ push ขึ้น `main` Cloudflare จะอัปเดตเว็บให้เอง
 
