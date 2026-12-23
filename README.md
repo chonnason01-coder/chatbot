@@ -1,4 +1,4 @@
-# IT Helpdesk Assistant
+# Chonnason Chat
 
 เว็บแชตบอตตอบปัญหาไอทีเบื้องต้น ใส่ API key ของตัวเองได้จากหน้าเว็บ รองรับ Google Gemini, OpenAI และ Anthropic Claude
 
