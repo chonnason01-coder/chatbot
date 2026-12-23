@@ -10,6 +10,9 @@ window.HELPDESK_CONFIG = {
     hours: '',
   },
 
+  // การเคลื่อนไหวของเว็บ: 'always' = เล่นเสมอ, 'auto' = ปิดตามการตั้งค่าของเครื่องผู้ใช้
+  animations: 'always',
+
   // คำถามที่พบบ่อยบนหน้าแรก
   faq: [
     { icon: 'globe', color: 'blue', title: 'Wi-Fi หลุด / ต่อเน็ตไม่ได้', category: 'เครือข่าย', prompt: 'Wi-Fi หลุดบ่อยหรือต่ออินเทอร์เน็ตไม่ได้ ต้องแก้ไขอย่างไร' },

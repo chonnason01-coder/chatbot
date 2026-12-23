@@ -242,4 +242,4 @@ dialog[open]::backdrop { opacity: 1; }
 ::view-transition-new(root) { z-index: 1; }
 html.vt *, html.vt *::before, html.vt *::after { transition: none !important; }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
+html.still *, html.still *::before, html.still *::after, html.still ::backdrop { animation: none !important; transition: none !important; }

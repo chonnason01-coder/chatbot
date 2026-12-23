@@ -253,7 +253,9 @@
   let controller = null;
   let pending = '';
   const scroller = $('scroller');
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // ค่าเริ่มต้นคือเล่นการเคลื่อนไหวเสมอ แม้ Windows จะปิดเอฟเฟกต์ไว้ (ปรับได้ใน config.js)
+  const reduceMotion = CONFIG.animations === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.documentElement.classList.toggle('still', reduceMotion);
 
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
