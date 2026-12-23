@@ -19,6 +19,21 @@
     'anthropic-dangerous-direct-browser-access': 'true',
   });
 
+  const systemPrompt = (search) => (search && CONFIG.searchPrompt ? `${CONFIG.systemPrompt}\n\n${CONFIG.searchPrompt}` : CONFIG.systemPrompt);
+
+  /* แหล่งอ้างอิงจากผลค้นเว็บ: คืนเลขลำดับ หรือ 0 ถ้าลิงก์ใช้ไม่ได้ */
+  function addSource(out, url, title, snippet) {
+    let clean;
+    try { clean = new URL(url); } catch { return 0; }
+    if (!/^https?:$/.test(clean.protocol)) return 0;
+    const href = clean.href.replace(/\(/g, '%28').replace(/\)/g, '%29');
+    let i = out.sources.findIndex((s) => s.url === href);
+    if (i < 0) i = out.sources.push({ url: href, title: String(title || clean.hostname).slice(0, 200), snippet: String(snippet || '').replace(/[*`#]/g, '').slice(0, 160) }) - 1;
+    return i + 1;
+  }
+  const citeMark = (out, n) => `[${n}](${out.sources[n - 1].url})`;
+  const stripCites = (text) => text.replace(/\[\d+\]\(https?:[^)\s]*\)/g, '');
+
   const PROVIDERS = {
     gemini: {
       name: 'Google Gemini', model: 'gemini-3.5-flash-lite',
@@ -30,21 +45,68 @@
         .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
         .map((m) => m.name.replace(/^models\//, ''))
         .filter((id) => /^gemini-/.test(id) && !/tts|image|live|audio|embedding|robotics|computer-use|transcribe|translate|omni/.test(id)),
-      chat: (key, model, messages) => ({
+      chat: (key, model, messages, search) => ({
         url: `${GEMINI}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
         headers: { 'x-goog-api-key': key },
         body: {
-          systemInstruction: { parts: [{ text: CONFIG.systemPrompt }] },
+          systemInstruction: { parts: [{ text: systemPrompt(search) }] },
+          ...(search && { tools: [{ google_search: {} }] }),
           contents: messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
         },
       }),
-      parseChunk(d) {
+      parseChunk(d, out) {
         const c = d.candidates && d.candidates[0];
+        const g = c && c.groundingMetadata;
+        if (g && g.groundingChunks && g.groundingChunks.length) out.grounding = g;
+        if (g && g.searchEntryPoint && g.searchEntryPoint.renderedContent) out.suggest = g.searchEntryPoint.renderedContent;
         const parts = (c && c.content && c.content.parts) || [];
         return {
           text: parts.filter((p) => p.text && !p.thought).map((p) => p.text).join(''),
           truncated: !!c && c.finishReason === 'MAX_TOKENS',
         };
+      },
+      // Gemini ส่งแหล่งอ้างอิงมาท้ายสุด จึงแทรกเลขลงในข้อความทีหลัง
+      finish(answer, out) {
+        const g = out.grounding;
+        if (!g) return answer;
+        const uses = new Map();
+        const supports = (g.groundingSupports || []).filter((s) => s.segment && s.segment.text && s.groundingChunkIndices);
+        for (const s of supports) {
+          for (const i of s.groundingChunkIndices) {
+            if (!uses.has(i)) uses.set(i, { count: 0, snippet: s.segment.text });
+            uses.get(i).count++;
+          }
+        }
+        // แหล่งที่ถูกอ้างถึงมากที่สุดอยู่อันดับแรก
+        const order = uses.size
+          ? [...uses.keys()].sort((a, b) => uses.get(b).count - uses.get(a).count || a - b)
+          : g.groundingChunks.map((_, i) => i).slice(0, 5);
+        const number = new Map();
+        for (const i of order) {
+          const web = (g.groundingChunks[i] || {}).web;
+          const n = web && addSource(out, web.uri, web.title, uses.has(i) ? uses.get(i).snippet : '');
+          if (n) number.set(i, n);
+        }
+        const inserts = new Map();
+        let from = 0;
+        for (const s of supports) {
+          let at = answer.indexOf(s.segment.text, from);
+          if (at < 0) at = answer.indexOf(s.segment.text);
+          if (at < 0) continue;
+          from = at;
+          const end = at + s.segment.text.length;
+          const before = answer.slice(0, end);
+          const line = before.slice(before.lastIndexOf('\n') + 1);
+          if (before.split('```').length % 2 === 0 || line.split('`').length % 2 === 0) continue; // อยู่ในโค้ด
+          const set = inserts.get(end) || new Set();
+          s.groundingChunkIndices.forEach((i) => { if (number.has(i)) set.add(number.get(i)); });
+          inserts.set(end, set);
+        }
+        let text = answer;
+        for (const [end, set] of [...inserts].sort((a, b) => b[0] - a[0])) {
+          text = text.slice(0, end) + [...set].sort((a, b) => a - b).map((n) => citeMark(out, n)).join('') + text.slice(end);
+        }
+        return text;
       },
     },
     openai: {
@@ -55,14 +117,22 @@
       models: (key) => ({ url: 'https://api.openai.com/v1/models', headers: { Authorization: `Bearer ${key}` } }),
       parseModels: (d) => (d.data || []).map((m) => m.id)
         .filter((id) => /^(gpt-|o\d|chat)/.test(id) && !/audio|realtime|image|transcribe|tts|search|instruct/.test(id)),
-      chat: (key, model, messages) => ({
-        url: 'https://api.openai.com/v1/chat/completions',
+      chat: (key, model, messages, search) => ({
+        url: 'https://api.openai.com/v1/responses',
         headers: { Authorization: `Bearer ${key}` },
-        body: { model, stream: true, messages: [{ role: 'system', content: CONFIG.systemPrompt }, ...messages] },
+        body: {
+          model, stream: true, store: false, instructions: systemPrompt(search), input: messages,
+          ...(search && { tools: [{ type: 'web_search' }] }),
+        },
       }),
-      parseChunk(d) {
-        const c = d.choices && d.choices[0];
-        return { text: (c && c.delta && c.delta.content) || '', truncated: !!c && c.finish_reason === 'length' };
+      parseChunk(d, out) {
+        if (d.type === 'error') throw new Error(`เกิดข้อผิดพลาดระหว่างตอบ\n(${d.message || 'ไม่ทราบสาเหตุ'})`);
+        if (d.type === 'response.failed') throw new Error(`เกิดข้อผิดพลาดระหว่างตอบ\n(${(d.response.error || {}).message || 'ไม่ทราบสาเหตุ'})`);
+        if (d.type === 'response.output_text.annotation.added' && d.annotation.type === 'url_citation') addSource(out, d.annotation.url, d.annotation.title);
+        return {
+          text: d.type === 'response.output_text.delta' || d.type === 'response.refusal.delta' ? d.delta : '',
+          truncated: d.type === 'response.incomplete',
+        };
       },
     },
     claude: {
@@ -72,15 +142,31 @@
       keyUrl: 'https://platform.claude.com/settings/keys',
       models: (key) => ({ url: 'https://api.anthropic.com/v1/models?limit=100', headers: claudeHeaders(key) }),
       parseModels: (d) => (d.data || []).map((m) => m.id),
-      chat: (key, model, messages) => ({
+      chat: (key, model, messages, search) => ({
         url: 'https://api.anthropic.com/v1/messages',
         headers: claudeHeaders(key),
-        body: { model, max_tokens: 4096, stream: true, system: CONFIG.systemPrompt, messages },
+        body: {
+          model, max_tokens: 4096, stream: true, system: systemPrompt(search), messages,
+          ...(search && { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] }),
+        },
       }),
-      parseChunk: (d) => ({
-        text: d.type === 'content_block_delta' && d.delta.type === 'text_delta' ? d.delta.text : '',
-        truncated: d.type === 'message_delta' && d.delta.stop_reason === 'max_tokens',
-      }),
+      parseChunk(d, out) {
+        let text = '';
+        if (d.type === 'content_block_start') {
+          out.cites = new Set();
+          if (d.content_block.type === 'server_tool_use' && out.hasText) text = '\n\n';
+        } else if (d.type === 'content_block_delta' && d.delta.type === 'text_delta') {
+          text = d.delta.text;
+          out.hasText = true;
+        } else if (d.type === 'content_block_delta' && d.delta.type === 'citations_delta') {
+          const n = addSource(out, d.delta.citation.url, d.delta.citation.title);
+          if (n) out.cites.add(n);
+        } else if (d.type === 'content_block_stop' && out.cites) {
+          text = [...out.cites].map((n) => citeMark(out, n)).join('');
+          out.cites = null;
+        }
+        return { text, truncated: d.type === 'message_delta' && /^(max_tokens|pause_turn)$/.test(d.delta.stop_reason || '') };
+      },
     },
   };
 
@@ -133,7 +219,7 @@
     else if (res.status === 429) msg = 'ใช้งานเกินโควตาหรือเครดิตไม่พอ กรุณารอสักครู่หรือตรวจสอบบัญชีผู้ให้บริการ';
     else if (res.status >= 500) msg = 'ระบบของผู้ให้บริการ AI ขัดข้องชั่วคราว กรุณาลองใหม่';
     else msg = 'ผู้ให้บริการ AI ไม่รับคำขอนี้';
-    return new Error(detail ? `${msg}\n(${detail})` : msg);
+    return Object.assign(new Error(detail ? `${msg}\n(${detail})` : msg), { status: res.status });
   }
 
   async function request(url, options) {
@@ -148,16 +234,28 @@
     return res;
   }
 
-  async function streamChat(messages, signal, onText, onData) {
+  async function streamChat(messages, signal, out, onText, onData) {
     const p = PROVIDERS[provider];
     const { key, model } = settings[provider];
-    const req = p.chat(key, model, messages);
-    const res = await request(req.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...req.headers },
-      body: JSON.stringify(req.body),
-      signal,
-    });
+    const plain = messages.map((m) => ({ role: m.role, content: stripCites(m.content) }));
+    const call = (search) => {
+      const req = p.chat(key, model, plain, search);
+      return request(req.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...req.headers },
+        body: JSON.stringify(req.body),
+        signal,
+      });
+    };
+    let res;
+    try {
+      res = await call(webSearch);
+    } catch (e) {
+      // บางโมเดลหรือบางบัญชีค้นเว็บไม่ได้ ให้ตอบแบบไม่ค้นแทน
+      if (!webSearch || ![400, 403, 429].includes(e.status)) throw e;
+      res = await call(false);
+      out.searchFailed = true;
+    }
 
     let truncated = false;
     const handleLine = (line) => {
@@ -166,7 +264,7 @@
       if (!raw || raw === '[DONE]') return;
       const data = JSON.parse(raw);
       if (data.error) throw new Error(`เกิดข้อผิดพลาดระหว่างตอบ\n(${data.error.message || 'ไม่ทราบสาเหตุ'})`);
-      const chunk = p.parseChunk(data);
+      const chunk = p.parseChunk(data, out);
       if (chunk.truncated) truncated = true;
       if (chunk.text) onText(chunk.text);
     };
@@ -181,7 +279,7 @@
       const lines = buffer.split(/\r?\n/);
       buffer = done ? '' : lines.pop();
       lines.forEach(handleLine);
-      if (done) return { truncated };
+      if (done) return { truncated, finish: (answer) => (p.finish ? p.finish(answer, out) : answer) };
     }
   }
 
@@ -192,7 +290,7 @@
     return text.split(/(`[^`]+`)/).map((part) => {
       if (/^`[^`]+`$/.test(part)) return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
       return escapeHtml(part)
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (_, label, url) => `<a${/^\d+$/.test(label) ? ' class="cite"' : ''} href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
     }).join('');
@@ -259,10 +357,44 @@
     return out.join('');
   }
 
+  /* ---------- การ์ดลิงก์ท้ายคำตอบ ---------- */
+  function showSources(bubble, m) {
+    const sources = (Array.isArray(m.sources) ? m.sources : []).filter((s) => s && /^https?:\/\//.test(s.url));
+    if (sources.length) {
+      const box = document.createElement('section');
+      box.className = 'sources';
+      box.innerHTML = '<h3>ลิงก์ที่เกี่ยวข้อง</h3><ol></ol>';
+      sources.forEach((s, i) => {
+        const a = document.createElement('a');
+        a.className = 'source';
+        a.href = s.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.innerHTML = '<b></b><span><strong></strong><small></small></span>';
+        a.querySelector('b').textContent = i + 1;
+        a.querySelector('strong').textContent = s.title;
+        a.querySelector('small').textContent = s.snippet || new URL(s.url).hostname.replace(/^www\./, '');
+        const li = document.createElement('li');
+        li.append(a);
+        box.querySelector('ol').append(li);
+      });
+      bubble.append(box);
+    }
+    if (m.suggest) { // Google กำหนดให้แสดงคำค้นแนะนำ จึงแสดงในกรอบแยกที่รันสคริปต์ไม่ได้
+      const f = document.createElement('iframe');
+      f.className = 'suggest';
+      f.title = 'คำค้นแนะนำจาก Google';
+      f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+      f.srcdoc = `<base target="_blank"><style>body{margin:0}</style>${m.suggest}`;
+      bubble.append(f);
+    }
+  }
+
   /* ---------- บทสนทนา ---------- */
   let chat = null; // แชตที่เปิดอยู่ (null = หน้าแรก)
   let controller = null;
   let pending = '';
+  let webSearch = store.get('localStorage', 'webSearch') !== 'off';
   const scroller = $('scroller');
   // ค่าเริ่มต้นคือเล่นการเคลื่อนไหวเสมอ แม้ Windows จะปิดเอฟเฟกต์ไว้ (ปรับได้ใน config.js)
   const reduceMotion = CONFIG.animations === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -414,7 +546,16 @@
   async function respond() {
     const mine = new AbortController();
     const myChat = chat;
-    const saveAnswer = (text) => { myChat.messages.push({ role: 'assistant', content: text }); Chats.save(myChat); };
+    const out = { sources: [] }; // แหล่งอ้างอิงที่ได้ระหว่างตอบ
+    const searching = webSearch;
+    const saveAnswer = (text) => {
+      const m = { role: 'assistant', content: text };
+      if (out.sources.length) m.sources = out.sources;
+      if (out.suggest) m.suggest = out.suggest;
+      myChat.messages.push(m);
+      Chats.save(myChat);
+      return m;
+    };
     controller = mine;
     updateSend();
     const row = addMessage('bot');
@@ -426,7 +567,7 @@
     let timedOut = false;
     const watchdog = setInterval(() => {
       const waited = Math.round((Date.now() - started) / 1000);
-      if (waited >= 4) waitLabel.textContent = `กำลังรอ ${settings[provider].model} (${waited} วินาที)`;
+      if (waited >= (searching ? 1 : 4)) waitLabel.textContent = searching ? `กำลังค้นเว็บและเรียบเรียงคำตอบ (${waited} วินาที)` : `กำลังรอ ${settings[provider].model} (${waited} วินาที)`;
       if (Date.now() - lastData > TIMEOUT * 1000) { timedOut = true; mine.abort(); }
     }, 1000);
     Smooth.toBottom();
@@ -449,7 +590,7 @@
       last = now;
       const left = answer.length - shown;
       shown += Math.min(left, Math.max(dt * 0.12, left * (1 - Math.pow(0.92, dt / 16.67))));
-      bubble.innerHTML = markdown(answer.slice(0, Math.floor(shown)));
+      bubble.innerHTML = markdown(answer.slice(0, Math.floor(shown)).replace(/\[[^\]\n]*(\]\([^)\n]*)?$/, '')); // ซ่อนลิงก์ที่ยังมาไม่ครบ
       Smooth.keep();
       if (shown < answer.length) frame = requestAnimationFrame(flow);
       else { last = 0; if (caughtUp) caughtUp(); }
@@ -466,7 +607,7 @@
     };
 
     try {
-      const { truncated } = await streamChat(myChat.messages.slice(), mine.signal, (t) => {
+      const { truncated, finish } = await streamChat(myChat.messages, mine.signal, out, (t) => {
         answer += t;
         if (!frame) frame = requestAnimationFrame(reduceMotion ? draw : flow);
       }, () => { lastData = Date.now(); });
@@ -481,9 +622,11 @@
       cancelAnimationFrame(frame);
       if (mine.signal.aborted) throw new DOMException('', 'AbortError');
       if (!answer.trim()) throw new Error('โมเดลไม่ได้ส่งคำตอบกลับมา กรุณาลองถามใหม่');
+      answer = finish(answer);
       draw();
+      showSources(bubble, saveAnswer(answer));
       if (truncated) note('คำตอบยาวเกินกำหนดจึงถูกตัด พิมพ์ "ต่อ" เพื่อให้ตอบต่อได้');
-      saveAnswer(answer);
+      if (out.searchFailed) note('โมเดลหรือบัญชีนี้ค้นเว็บไม่ได้ในขณะนี้ คำตอบนี้จึงมาจากความรู้ทั่วไปและไม่มีลิงก์');
     } catch (e) {
       cancelAnimationFrame(frame);
       if (controller !== mine) { // เปลี่ยนไปแชตอื่นแล้ว เก็บส่วนที่ตอบมาไว้
@@ -494,7 +637,7 @@
       if (timedOut) {
         showError(`${settings[provider].model} ไม่ตอบภายใน ${TIMEOUT} วินาที กรุณาลองใหม่ หรือเปลี่ยนเป็นโมเดลที่เร็วกว่า เช่น รุ่น Flash-Lite, mini หรือ Haiku ที่ปุ่มรูปกุญแจ`);
       } else if (e.name === 'AbortError') {
-        if (answer) saveAnswer(answer);
+        if (answer) showSources(bubble, saveAnswer(answer));
         else bubble.innerHTML = '';
         note('หยุดการตอบแล้ว');
       } else {
@@ -527,7 +670,8 @@
     chat = found;
     for (const m of chat.messages) {
       const bubble = addMessage(m.role === 'user' ? 'user' : 'bot').querySelector('.bubble');
-      if (m.role === 'user') bubble.textContent = m.content; else bubble.innerHTML = markdown(m.content);
+      if (m.role === 'user') bubble.textContent = m.content;
+      else { bubble.innerHTML = markdown(m.content); showSources(bubble, m); }
     }
     const last = chat.messages[chat.messages.length - 1];
     if (last && last.role === 'user') showRetry(addMessage('bot'), 'คำถามนี้ยังไม่ได้รับคำตอบ');
@@ -845,6 +989,17 @@
     }
   };
 
+  function showWebToggle() {
+    $('webToggle').setAttribute('aria-pressed', String(webSearch));
+    $('webToggle').title = webSearch ? 'ค้นเว็บและแนบลิงก์: เปิด' : 'ค้นเว็บและแนบลิงก์: ปิด';
+    $('webToggle').setAttribute('aria-label', 'ค้นเว็บและแนบลิงก์');
+  }
+  $('webToggle').onclick = () => {
+    webSearch = !webSearch;
+    store.set('localStorage', 'webSearch', webSearch ? 'on' : 'off');
+    showWebToggle();
+  };
+  showWebToggle();
   $('newChat').onclick = newChat;
   $('sideNew').onclick = newChat;
   $('sideShade').onclick = closeDrawer;
