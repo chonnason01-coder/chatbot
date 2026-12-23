@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>หลังบ้าน · IT Helpdesk Assistant</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="admin">
+  <main>
+    <div class="admin-card">
+      <h1>หลังบ้านผู้ดูแล</h1>
+      <p class="hint" id="intro">IT Helpdesk Assistant</p>
+
+      <form id="login" hidden>
+        <label for="password">รหัสผ่านผู้ดูแล</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <p class="hint" id="loginStatus" role="status"></p>
+        <button class="primary" type="submit">เข้าสู่ระบบ</button>
+      </form>
+
+      <form id="panel" hidden>
+        <p class="admin-state" id="state"></p>
+        <label for="provider">ผู้ให้บริการ AI</label>
+        <select id="provider"></select>
+        <label for="apiKey">API key</label>
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false">
+        <p class="hint" id="keyHint"></p>
+        <label for="model">โมเดล</label>
+        <div class="field-row">
+          <select id="model"></select>
+          <button class="secondary" id="test" type="button">ทดสอบ key</button>
+        </div>
+        <label class="check"><input id="search" type="checkbox"> <span>ให้ค้นเว็บและแนบลิงก์ในคำตอบ (อาจมีค่าใช้จ่ายเพิ่ม)</span></label>
+        <p class="hint" id="status" role="status"></p>
+        <div class="dlg-foot">
+          <button class="danger" id="deleteKey" type="button">ลบ key</button>
+          <button class="primary" type="submit">บันทึก</button>
+        </div>
+      </form>
+
+      <div class="admin-links"><a href="/">กลับหน้าแชต</a><button class="danger" id="logout" type="button" hidden>ออกจากระบบ</button></div>
+    </div>
+  </main>
+  <script src="config.js"></script>
+  <script src="providers.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

@@ -175,12 +175,20 @@ textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: el
 .disclaimer { margin-top: 8px; font-size: .76rem; color: var(--muted); }
 
 /* หน้าต่างตั้งค่าและติดต่อ */
+.admin main { display: grid; place-items: start center; padding: 8vh 16px 40px; }
+.admin-card { width: min(500px, 100%); padding: 26px 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); animation: riseIn .8s var(--ease) backwards; }
+.admin-card h1 { font-size: 1.3rem; font-weight: 600; }
+.admin-card form > .primary { width: 100%; margin-top: 16px; }
+.admin-state { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: .9rem; overflow-wrap: anywhere; }
+.admin-state.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.admin-card #status { min-height: 3.4em; }
+.admin-links { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .88rem; }
 dialog { width: min(500px, calc(100vw - 32px)); padding: 22px 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--text); }
 dialog::backdrop { background: rgb(12 18 36 / .5); }
 .dlg-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .dlg-head h3 { font-size: 1.15rem; font-weight: 600; }
-dialog label:not(.check) { display: block; margin: 14px 0 5px; font-size: .9rem; font-weight: 500; }
-dialog input:not([type=checkbox]), dialog select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+:is(dialog, .admin-card) label:not(.check) { display: block; margin: 14px 0 5px; font-size: .9rem; font-weight: 500; }
+:is(dialog, .admin-card) :is(input:not([type=checkbox]), select) { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .field-row { display: flex; gap: 8px; }
 .hint { margin-top: 5px; font-size: .82rem; color: var(--muted); }
 .hint.ok { color: var(--ok); }

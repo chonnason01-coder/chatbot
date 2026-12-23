@@ -1,0 +1,9 @@
+# เผยแพร่เฉพาะไฟล์หน้าเว็บ
+*
+!index.html
+!admin.html
+!style.css
+!config.js
+!providers.js
+!app.js
+!admin.js

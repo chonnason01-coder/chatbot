@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // ต้องตรงกับชื่อ Worker ใน Cloudflare
+  "name": "chatbot",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": ".", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // Cloudflare สร้างที่เก็บให้เองตอน deploy ครั้งแรก
+  "kv_namespaces": [{ "binding": "SETTINGS" }],
+  // จำกัดความถี่ต่อ IP เพื่อกันคนยิงถล่มจนเสียค่า API
+  "ratelimits": [
+    { "name": "CHAT_LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "LOGIN_LIMIT", "namespace_id": "4102", "simple": { "limit": 5, "period": 60 } }
+  ],
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}
