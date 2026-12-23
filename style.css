@@ -71,6 +71,35 @@ a { color: var(--blue); }
 .dot { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); border: 2px solid var(--surface); }
 .dot.ok { background: var(--ok); }
 
+/* โครงหน้าและประวัติแชต */
+.layout { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sidebar { flex: none; width: 272px; display: flex; flex-direction: column; gap: 12px; padding: 14px 12px; background: var(--surface); border-right: 1px solid var(--line); margin-left: -272px; visibility: hidden; }
+.side-open .sidebar { margin-left: 0; visibility: visible; }
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -4px; padding-inline: 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.chat-list h2 { margin: 12px 8px 4px; font-size: .76rem; font-weight: 500; color: var(--muted); }
+.chat-list h2:first-child { margin-top: 0; }
+.chat-list .empty { padding: 8px; font-size: .86rem; color: var(--muted); }
+.chat-item { display: flex; align-items: center; border-radius: 10px; }
+.chat-item:hover, .chat-item:focus-within { background: var(--brand-soft); }
+.chat-item.active { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.chat-item button { border: 0; background: none; border-radius: 10px; min-height: 40px; }
+.chat-item .open { flex: 1; min-width: 0; padding: 8px 4px 8px 10px; font-size: .88rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-item .del { flex: none; min-width: 36px; display: grid; place-items: center; color: var(--muted); font-size: .8rem; opacity: 0; }
+.chat-item:hover .del, .chat-item:focus-within .del, .chat-item.active .del, .chat-item .del.armed { opacity: 1; }
+.chat-item .del:hover, .chat-item .del.armed { color: var(--danger); }
+.chat-item .del.armed { padding: 0 10px; font-weight: 500; }
+.side-foot { padding: 8px 8px 0; border-top: 1px solid var(--line); font-size: .76rem; color: var(--muted); }
+.side-foot .danger { min-height: 36px; padding: 4px 0; font-size: .82rem; }
+.side-shade { display: none; }
+@media (hover: none) { .chat-item .del { opacity: 1; } }
+@media (max-width: 900px) {
+  .sidebar { position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(300px, 84vw); margin-left: 0; transform: translateX(-100%); }
+  .side-open .sidebar { transform: none; }
+  .side-shade { display: block; position: absolute; inset: 0; z-index: 19; background: rgb(0 0 0 / .45); opacity: 0; pointer-events: none; }
+  .side-open .side-shade { opacity: 1; pointer-events: auto; }
+}
+
 /* หน้าแรก */
 main { flex: 1; min-height: 0; overflow-y: auto; }
 .welcome { max-width: 1040px; margin: 0 auto; padding: 36px 24px 28px; text-align: center; }
@@ -108,6 +137,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; }
 .bubble pre { padding: 12px 14px; border-radius: 10px; background: var(--code); overflow-x: auto; }
 .bubble pre code { padding: 0; background: none; }
 .bubble .note { font-size: .85rem; color: var(--muted); }
+.wait { margin-left: 10px; font-size: .85rem; color: var(--muted); }
 .typing { display: inline-flex; gap: 5px; padding: 8px 0; }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 
@@ -147,7 +177,7 @@ dialog input:not([type=checkbox]), dialog select { width: 100%; min-width: 0; mi
 @media (max-width: 680px) {
   .topbar { padding: 10px 14px; }
   .brand { gap: 10px; }
-  .brand .logo { width: 40px; height: 40px; border-radius: 12px; }
+  .brand .logo, #newChat { display: none; }
   .brand h1 { font-size: .95rem; }
   .brand p { display: none; }
   .actions { gap: 6px; }
@@ -206,6 +236,10 @@ main { position: relative; }
   .card:hover > .icon { transform: translate(3px, -3px); }
   .primary:hover:not(:active), .icon-btn:hover:not(:active) { transform: translateY(-2px); }
 }
+.sidebar { transition: margin-left .5s var(--ease), transform .5s var(--ease), visibility .5s, background-color .5s var(--ease), border-color .5s var(--ease); }
+.side-shade { transition: opacity .4s var(--ease); }
+.chat-item, .chat-item .del { transition: background-color .3s var(--ease), color .3s, opacity .3s; }
+.chat-item.fresh { animation: riseIn .5s var(--ease) backwards; }
 #newChat { animation: popIn .5s var(--spring) backwards; }
 #send .icon { transition: transform .5s var(--spring); }
 #send.busy .icon { transform: rotate(90deg); }

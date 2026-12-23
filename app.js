@@ -21,12 +21,15 @@
 
   const PROVIDERS = {
     gemini: {
-      name: 'Google Gemini', model: 'gemini-3.7-flash', placeholder: 'วาง Gemini API key',
+      name: 'Google Gemini', model: 'gemini-3.5-flash-lite',
+      suggested: ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-4-argon'],
+      placeholder: 'วาง Gemini API key',
       keyUrl: 'https://aistudio.google.com/apikey',
       models: (key) => ({ url: `${GEMINI}/models?pageSize=200`, headers: { 'x-goog-api-key': key } }),
       parseModels: (d) => (d.models || [])
         .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map((m) => m.name.replace(/^models\//, '')),
+        .map((m) => m.name.replace(/^models\//, ''))
+        .filter((id) => /^gemini-/.test(id) && !/tts|image|live|audio|embedding|robotics|computer-use|transcribe|translate|omni/.test(id)),
       chat: (key, model, messages) => ({
         url: `${GEMINI}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
         headers: { 'x-goog-api-key': key },
@@ -45,7 +48,9 @@
       },
     },
     openai: {
-      name: 'OpenAI', model: 'gpt-6.2-sol', placeholder: 'วาง OpenAI API key',
+      name: 'OpenAI', model: 'gpt-6.2-sol',
+      suggested: ['gpt-6.2-sol', 'gpt-6.2-astra'],
+      placeholder: 'วาง OpenAI API key',
       keyUrl: 'https://platform.openai.com/api-keys',
       models: (key) => ({ url: 'https://api.openai.com/v1/models', headers: { Authorization: `Bearer ${key}` } }),
       parseModels: (d) => (d.data || []).map((m) => m.id)
@@ -61,7 +66,9 @@
       },
     },
     claude: {
-      name: 'Anthropic Claude', model: 'claude-haiku-5-5', placeholder: 'วาง Claude API key',
+      name: 'Anthropic Claude', model: 'claude-haiku-5-5',
+      suggested: ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'],
+      placeholder: 'วาง Claude API key',
       keyUrl: 'https://platform.claude.com/settings/keys',
       models: (key) => ({ url: 'https://api.anthropic.com/v1/models?limit=100', headers: claudeHeaders(key) }),
       parseModels: (d) => (d.data || []).map((m) => m.id),
@@ -78,6 +85,9 @@
   };
 
   /* ---------- การตั้งค่า ---------- */
+  // รุ่นนี้เคยเป็นค่าเริ่มต้นและเปลี่ยนไม่ได้ จึงย้ายไปใช้ค่าเริ่มต้นใหม่ที่ตอบเร็วกว่า
+  if (store.get('localStorage', 'model.gemini') === 'gemini-3.7-flash') store.del('localStorage', 'model.gemini');
+
   const settings = {};
   let provider = store.get('localStorage', 'provider');
   if (!Object.hasOwn(PROVIDERS, provider || '')) provider = 'gemini';
@@ -119,7 +129,7 @@
     } catch { /* ไม่มีรายละเอียด */ }
     let msg;
     if (res.status === 401 || res.status === 403 || /api key not valid/i.test(detail)) msg = 'API key ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน กรุณาตรวจสอบ key';
-    else if (res.status === 404) msg = 'ไม่พบโมเดลนี้ กรุณากด "ทดสอบ key" ในหน้าตั้งค่าแล้วเลือกโมเดลอื่น';
+    else if (res.status === 404) msg = 'ไม่พบโมเดลนี้ กรุณากด "ทดสอบ key" ในหน้าตั้งค่าแล้วเลือกโมเดลอื่นจากรายการ';
     else if (res.status === 429) msg = 'ใช้งานเกินโควตาหรือเครดิตไม่พอ กรุณารอสักครู่หรือตรวจสอบบัญชีผู้ให้บริการ';
     else if (res.status >= 500) msg = 'ระบบของผู้ให้บริการ AI ขัดข้องชั่วคราว กรุณาลองใหม่';
     else msg = 'ผู้ให้บริการ AI ไม่รับคำขอนี้';
@@ -138,7 +148,7 @@
     return res;
   }
 
-  async function streamChat(messages, signal, onText) {
+  async function streamChat(messages, signal, onText, onData) {
     const p = PROVIDERS[provider];
     const { key, model } = settings[provider];
     const req = p.chat(key, model, messages);
@@ -166,6 +176,7 @@
     let buffer = '';
     for (;;) {
       const { done, value } = await reader.read();
+      onData();
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       const lines = buffer.split(/\r?\n/);
       buffer = done ? '' : lines.pop();
@@ -249,7 +260,7 @@
   }
 
   /* ---------- บทสนทนา ---------- */
-  let history = [];
+  let chat = null; // แชตที่เปิดอยู่ (null = หน้าแรก)
   let controller = null;
   let pending = '';
   const scroller = $('scroller');
@@ -369,21 +380,55 @@
       return;
     }
     // ข้อความที่ส่งไม่สำเร็จก่อนหน้านี้ยังไม่มีคำตอบ จึงไม่ส่งซ้ำ
-    if (history.length && history[history.length - 1].role === 'user') history.pop();
+    if (!chat) chat = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: text.replace(/\s+/g, ' ').slice(0, 80), messages: [] };
+    const last = chat.messages[chat.messages.length - 1];
+    if (last && last.role === 'user') chat.messages.pop();
     document.querySelectorAll('.msg.error button').forEach((b) => b.remove());
     if ($('input').value.trim() === text) { $('input').value = ''; resizeInput(); }
     addMessage('user').querySelector('.bubble').textContent = text;
-    history.push({ role: 'user', content: text });
+    chat.messages.push({ role: 'user', content: text });
+    Chats.save(chat);
     respond();
   }
 
+  function showRetry(row, message) {
+    row.classList.add('error');
+    const p = document.createElement('p');
+    p.style.whiteSpace = 'pre-wrap';
+    p.textContent = message;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'secondary';
+    retry.textContent = 'ลองใหม่';
+    retry.onclick = () => {
+      if (controller) return;
+      if (!settings[provider].key) { openSettings('กรุณาใส่ API key ก่อน'); return; }
+      row.remove();
+      respond();
+    };
+    row.querySelector('.bubble').append(p, retry);
+  }
+
+  const TIMEOUT = 60; // วินาทีที่รอได้เมื่อไม่มีข้อมูลเข้ามาเลย
+
   async function respond() {
     const mine = new AbortController();
+    const myChat = chat;
+    const saveAnswer = (text) => { myChat.messages.push({ role: 'assistant', content: text }); Chats.save(myChat); };
     controller = mine;
     updateSend();
     const row = addMessage('bot');
     const bubble = row.querySelector('.bubble');
-    bubble.innerHTML = '<span class="typing" role="img" aria-label="กำลังพิมพ์คำตอบ"><i></i><i></i><i></i></span>';
+    bubble.innerHTML = '<span class="typing" role="img" aria-label="กำลังพิมพ์คำตอบ"><i></i><i></i><i></i></span><span class="wait"></span>';
+    const waitLabel = bubble.querySelector('.wait');
+    const started = Date.now();
+    let lastData = started;
+    let timedOut = false;
+    const watchdog = setInterval(() => {
+      const waited = Math.round((Date.now() - started) / 1000);
+      if (waited >= 4) waitLabel.textContent = `กำลังรอ ${settings[provider].model} (${waited} วินาที)`;
+      if (Date.now() - lastData > TIMEOUT * 1000) { timedOut = true; mine.abort(); }
+    }, 1000);
     Smooth.toBottom();
 
     let answer = '';
@@ -416,29 +461,16 @@
       bubble.append(p);
     };
     const showError = (message) => {
-      row.classList.add('error');
       if (!answer) bubble.innerHTML = '';
-      const p = document.createElement('p');
-      p.style.whiteSpace = 'pre-wrap';
-      p.textContent = message;
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'secondary';
-      retry.textContent = 'ลองใหม่';
-      retry.onclick = () => {
-        if (controller) return;
-        if (!settings[provider].key) { openSettings(); return; }
-        row.remove();
-        respond();
-      };
-      bubble.append(p, retry);
+      showRetry(row, message);
     };
 
     try {
-      const { truncated } = await streamChat(history.slice(), mine.signal, (t) => {
+      const { truncated } = await streamChat(myChat.messages.slice(), mine.signal, (t) => {
         answer += t;
         if (!frame) frame = requestAnimationFrame(reduceMotion ? draw : flow);
-      });
+      }, () => { lastData = Date.now(); });
+      clearInterval(watchdog);
       if (frame && !reduceMotion && !document.hidden) {
         await new Promise((resolve) => {
           caughtUp = resolve;
@@ -451,19 +483,25 @@
       if (!answer.trim()) throw new Error('โมเดลไม่ได้ส่งคำตอบกลับมา กรุณาลองถามใหม่');
       draw();
       if (truncated) note('คำตอบยาวเกินกำหนดจึงถูกตัด พิมพ์ "ต่อ" เพื่อให้ตอบต่อได้');
-      history.push({ role: 'assistant', content: answer });
+      saveAnswer(answer);
     } catch (e) {
       cancelAnimationFrame(frame);
-      if (controller !== mine) return; // เริ่มแชตใหม่ไปแล้ว
+      if (controller !== mine) { // เปลี่ยนไปแชตอื่นแล้ว เก็บส่วนที่ตอบมาไว้
+        if (answer) saveAnswer(answer);
+        return;
+      }
       if (answer) draw();
-      if (e.name === 'AbortError') {
-        if (answer) history.push({ role: 'assistant', content: answer });
+      if (timedOut) {
+        showError(`${settings[provider].model} ไม่ตอบภายใน ${TIMEOUT} วินาที กรุณาลองใหม่ หรือเปลี่ยนเป็นโมเดลที่เร็วกว่า เช่น รุ่น Flash-Lite, mini หรือ Haiku ที่ปุ่มรูปกุญแจ`);
+      } else if (e.name === 'AbortError') {
+        if (answer) saveAnswer(answer);
         else bubble.innerHTML = '';
         note('หยุดการตอบแล้ว');
       } else {
         showError(e.message);
       }
     } finally {
+      clearInterval(watchdog);
       if (controller === mine) {
         controller = null;
         updateSend();
@@ -472,20 +510,165 @@
     }
   }
 
-  function newChat() {
+  function leaveChat() {
     const running = controller;
     controller = null;
     if (running) running.abort();
-    history = [];
     $('messages').innerHTML = '';
+    updateSend();
+  }
+
+  function openChat(id) {
+    closeDrawer();
+    if (chat && chat.id === id) return;
+    const found = Chats.all().find((c) => c.id === id);
+    if (!found) { Chats.render(); return; }
+    leaveChat();
+    chat = found;
+    for (const m of chat.messages) {
+      const bubble = addMessage(m.role === 'user' ? 'user' : 'bot').querySelector('.bubble');
+      if (m.role === 'user') bubble.textContent = m.content; else bubble.innerHTML = markdown(m.content);
+    }
+    const last = chat.messages[chat.messages.length - 1];
+    if (last && last.role === 'user') showRetry(addMessage('bot'), 'คำถามนี้ยังไม่ได้รับคำตอบ');
+    scroller.scrollTop = scroller.scrollHeight;
+    Smooth.toBottom();
+    Chats.render();
+  }
+
+  function newChat() {
+    closeDrawer();
+    leaveChat();
+    chat = null;
+    Chats.render();
     $('messages').hidden = true;
     $('welcome').classList.remove('leaving');
     $('welcome').hidden = false;
     scroller.scrollTop = 0;
     $('newChat').hidden = true;
-    updateSend();
     $('input').focus();
   }
+
+  /* ---------- ประวัติแชต (เก็บในเบราว์เซอร์นี้) ---------- */
+  const Chats = (() => {
+    const KEY = 'helpdesk.chats';
+    const LIMIT = 100;
+    const deleted = new Set();
+    let memory = []; // ใช้เมื่อเบราว์เซอร์ไม่ให้เก็บข้อมูล
+    let known = new Set();
+
+    const valid = (c) => c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages)
+      && c.messages.every((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string');
+
+    function all() {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (raw) return JSON.parse(raw).filter(valid);
+      } catch { /* ใช้หน่วยความจำแทน */ }
+      return memory;
+    }
+
+    function write(list) {
+      memory = list;
+      for (let n = list.length; n >= 0; n--) { // พื้นที่เต็ม: ตัดแชตเก่าสุดออกทีละอัน
+        try {
+          if (n) localStorage.setItem(KEY, JSON.stringify(list.slice(0, n))); else localStorage.removeItem(KEY);
+          return;
+        } catch { /* ลองให้น้อยลง */ }
+      }
+    }
+
+    // ปุ่มลบต้องกดสองครั้ง กันกดพลาด
+    function confirmClick(button, armedText, action) {
+      const original = button.innerHTML;
+      let timer = 0;
+      button.onclick = () => {
+        if (timer) { clearTimeout(timer); timer = 0; button.innerHTML = original; button.classList.remove('armed'); action(); return; }
+        button.textContent = armedText;
+        button.classList.add('armed');
+        timer = setTimeout(() => { timer = 0; button.innerHTML = original; button.classList.remove('armed'); }, 3000);
+      };
+    }
+
+    function groupName(time) {
+      const today = new Date().setHours(0, 0, 0, 0);
+      const day = new Date(time).setHours(0, 0, 0, 0);
+      const diff = Math.round((today - day) / 86400000);
+      return diff <= 0 ? 'วันนี้' : diff === 1 ? 'เมื่อวาน' : diff <= 7 ? '7 วันที่ผ่านมา' : 'ก่อนหน้านี้';
+    }
+
+    function render() {
+      const list = all();
+      const box = $('chatList');
+      const top = box.scrollTop;
+      box.innerHTML = '';
+      $('clearChats').hidden = !list.length;
+      if (!list.length) box.innerHTML = '<p class="empty">ยังไม่มีประวัติแชต</p>';
+      let group = '';
+      for (const c of list) {
+        const name = groupName(c.updated);
+        if (name !== group) {
+          group = name;
+          const h = document.createElement('h2');
+          h.textContent = name;
+          box.append(h);
+        }
+        const active = !!chat && chat.id === c.id;
+        const item = document.createElement('div');
+        item.className = `chat-item${active ? ' active' : ''}${known.has(c.id) ? '' : ' fresh'}`;
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'open';
+        open.textContent = c.title;
+        open.title = c.title;
+        if (active) open.setAttribute('aria-current', 'true');
+        open.onclick = () => openChat(c.id);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'del';
+        del.setAttribute('aria-label', `ลบแชต ${c.title}`);
+        del.innerHTML = icon('trash');
+        confirmClick(del, 'ลบ?', () => remove(c.id));
+        item.append(open, del);
+        box.append(item);
+      }
+      known = new Set(list.map((c) => c.id));
+      box.scrollTop = top;
+    }
+
+    function save(c) {
+      if (deleted.has(c.id)) return;
+      c.updated = Date.now();
+      write([c, ...all().filter((x) => x.id !== c.id)].slice(0, LIMIT));
+      render();
+    }
+
+    function remove(id) {
+      deleted.add(id);
+      write(all().filter((c) => c.id !== id));
+      if (chat && chat.id === id) newChat(); else render();
+    }
+
+    confirmClick($('clearChats'), 'กดอีกครั้งเพื่อลบทั้งหมด', () => {
+      all().forEach((c) => deleted.add(c.id));
+      if (chat) deleted.add(chat.id);
+      write([]);
+      newChat();
+    });
+    addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) render(); }); // เปิดหลายแท็บ
+
+    return { all, save, render };
+  })();
+
+  /* ---------- แถบด้านซ้าย ---------- */
+  const isDrawer = matchMedia('(max-width: 900px)');
+  function setSidebar(open) {
+    document.documentElement.classList.toggle('side-open', open);
+    $('sidebar').inert = !open;
+    $('toggleSide').setAttribute('aria-expanded', String(open));
+  }
+  function closeDrawer() { if (isDrawer.matches) setSidebar(false); }
+  isDrawer.addEventListener('change', () => setSidebar(!isDrawer.matches && store.get('localStorage', 'sidebar') !== 'closed'));
 
   /* ---------- หน้าต่างตั้งค่า ---------- */
   const DEFAULT_STATUS = $('status').textContent;
@@ -496,6 +679,13 @@
     $('status').className = `hint ${kind || ''}`;
   }
 
+  function setModels(id, models, selected) {
+    const list = models.slice();
+    if (selected && !list.includes(selected)) list.unshift(selected);
+    $('model').replaceChildren(...list.map((m) => new Option(m === PROVIDERS[id].model ? `${m} (แนะนำ)` : m, m)));
+    $('model').value = selected;
+  }
+
   function fillSettings(id) {
     testId++;
     const p = PROVIDERS[id];
@@ -504,13 +694,13 @@
     $('apiKey').value = s.key;
     $('apiKey').placeholder = p.placeholder;
     $('apiKey').type = 'password';
-    $('model').value = s.model;
+    setModels(id, p.suggested, s.model);
     $('remember').checked = s.remember;
     $('keyLink').href = p.keyUrl;
     $('keyLink').textContent = `ขอ API key ของ ${p.name}`;
-    $('modelList').innerHTML = '';
     $('testKey').disabled = false;
     setStatus(DEFAULT_STATUS);
+    if (s.key) testKey();
   }
 
   function openSettings(message) {
@@ -530,12 +720,17 @@
     try {
       const req = PROVIDERS[id].models(key);
       const res = await request(req.url, { headers: req.headers });
-      const models = PROVIDERS[id].parseModels(await res.json()).sort();
+      const models = PROVIDERS[id].parseModels(await res.json())
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })); // รุ่นใหม่อยู่บน
       if (run !== testId) return;
-      $('modelList').replaceChildren(...models.map((m) => new Option(m, m)));
-      const model = $('model').value.trim();
-      if (models.length && !models.includes(model)) setStatus(`key ใช้งานได้ แต่ไม่พบโมเดล "${model}" ลบชื่อในช่องโมเดลแล้วเลือกจากรายการ`, 'bad');
-      else setStatus(`key ใช้งานได้ พบ ${models.length} โมเดล`, 'ok');
+      let model = $('model').value;
+      let changed = '';
+      if (models.length && !models.includes(model)) {
+        changed = ` ไม่พบ ${model} จึงเปลี่ยนโมเดลให้`;
+        model = [PROVIDERS[id].model, ...PROVIDERS[id].suggested].find((m) => models.includes(m)) || models[0];
+      }
+      setModels(id, models.length ? models : PROVIDERS[id].suggested, model);
+      setStatus(`key ใช้งานได้ เลือกได้ ${models.length} โมเดล${changed}`, 'ok');
     } catch (e) {
       if (run === testId) setStatus(e.message, 'bad');
     } finally {
@@ -651,6 +846,16 @@
   };
 
   $('newChat').onclick = newChat;
+  $('sideNew').onclick = newChat;
+  $('sideShade').onclick = closeDrawer;
+  $('toggleSide').onclick = () => {
+    const open = !document.documentElement.classList.contains('side-open');
+    setSidebar(open);
+    if (!isDrawer.matches) store.set('localStorage', 'sidebar', open ? 'open' : 'closed');
+  };
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) closeDrawer();
+  });
   $('openContact').onclick = () => $('contact').showModal();
   $('openSettings').onclick = () => openSettings();
   $('themeBtn').onclick = toggleTheme;
@@ -658,6 +863,8 @@
   $('provider').onchange = (e) => fillSettings(e.target.value);
   $('toggleKey').onclick = () => { $('apiKey').type = $('apiKey').type === 'password' ? 'text' : 'password'; };
   $('testKey').onclick = testKey;
+  $('apiKey').onchange = () => { if ($('apiKey').value.trim()) testKey(); };
+  $('apiKey').onpaste = () => setTimeout(testKey);
   $('clearKey').onclick = () => {
     const id = $('provider').value;
     settings[id].key = '';
@@ -674,7 +881,7 @@
     const key = $('apiKey').value.trim();
     if (!key) { setStatus('กรุณาใส่ API key', 'bad'); $('apiKey').focus(); return; }
     if (/[^\x21-\x7e]/.test(key)) { setStatus('API key มีอักขระที่ใช้ไม่ได้ กรุณาคัดลอกใหม่', 'bad'); $('apiKey').focus(); return; }
-    saveProvider(id, key, $('model').value.trim() || PROVIDERS[id].model, $('remember').checked);
+    saveProvider(id, key, $('model').value || PROVIDERS[id].model, $('remember').checked);
     const text = pending;
     $('settings').close();
     if (text) send(text);
@@ -686,6 +893,8 @@
   });
 
   buildContact();
+  setSidebar(document.documentElement.classList.contains('side-open'));
+  Chats.render();
   updateKeyDot();
   updateSend();
 })();
