@@ -295,7 +295,7 @@
       const dt = Math.min(64, now - (last || now - 16));
       last = now;
       target = follow ? max() : Math.max(0, Math.min(max(), target));
-      current += (target - current) * (1 - Math.pow(0.9, dt / 16.67)); // เร็วเท่ากันทุกอัตรารีเฟรช
+      current += (target - current) * (1 - Math.pow(0.915, dt / 16.67)); // เร็วเท่ากันทุกอัตรารีเฟรช
       if (Math.abs(target - current) < 0.5) current = target;
       scroller.scrollTop = current;
       if (current === target) running = false; else requestAnimationFrame(step);
@@ -585,9 +585,22 @@
     const vt = document.startViewTransition(apply);
     vt.ready.then(() => root.animate(
       { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-      { duration: 800, easing: 'cubic-bezier(.65, .05, .36, 1)', pseudoElement: '::view-transition-new(root)' },
+      { duration: 820, easing: 'cubic-bezier(.65, .05, .36, 1)', pseudoElement: '::view-transition-new(root)' },
     )).catch(() => { /* ธีมเปลี่ยนแล้ว แค่ไม่มีภาพเคลื่อนไหว */ });
     vt.finished.finally(() => { root.classList.remove('vt'); themeBusy = false; });
+  }
+
+  /* ---------- หัวเรื่องหน้าแรกลอยช้าและจางลงเมื่อเลื่อน ---------- */
+  if (!reduceMotion) {
+    const heads = document.querySelectorAll('.welcome > .logo, .welcome > h2, .welcome > .lead');
+    scroller.addEventListener('scroll', () => {
+      if ($('welcome').hidden) return;
+      const y = scroller.scrollTop;
+      heads.forEach((el) => {
+        el.style.translate = `0 ${y * 0.22}px`;
+        el.style.opacity = Math.max(0, 1 - y / (scroller.clientHeight * 0.85));
+      });
+    }, { passive: true });
   }
 
   /* ---------- แสงตามเมาส์ ---------- */
