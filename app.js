@@ -252,11 +252,26 @@
   let history = [];
   let controller = null;
   let pending = '';
+  const scroller = $('scroller');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
+  function hideWelcome() {
+    const w = $('welcome');
+    if (w.hidden || w.classList.contains('leaving')) return;
+    if (reduceMotion) { w.hidden = true; return; }
+    scroller.scrollTop = 0;
+    w.classList.add('leaving');
+    setTimeout(() => {
+      if (!w.classList.contains('leaving')) return; // กลับมาหน้าแรกแล้ว
+      w.classList.remove('leaving');
+      w.hidden = true;
+    }, 350);
+  }
+
   function addMessage(role) {
-    $('welcome').hidden = true;
+    hideWelcome();
     $('messages').hidden = false;
     $('newChat').hidden = false;
     const row = document.createElement('div');
@@ -266,21 +281,81 @@
     return row;
   }
 
-  const scroller = $('scroller');
-  const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
-  const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+  /* ---------- เลื่อนหน้าแบบนุ่มนวล ---------- */
+  const Smooth = (() => {
+    let current = 0;
+    let target = 0;
+    let running = false;
+    let last = 0;
+    let follow = true; // เลื่อนตามคำตอบ จนกว่าผู้ใช้จะเลื่อนขึ้น
+    const max = () => scroller.scrollHeight - scroller.clientHeight;
+
+    function step(now) {
+      if (!running) return;
+      const dt = Math.min(64, now - (last || now - 16));
+      last = now;
+      target = follow ? max() : Math.max(0, Math.min(max(), target));
+      current += (target - current) * (1 - Math.pow(0.9, dt / 16.67)); // เร็วเท่ากันทุกอัตรารีเฟรช
+      if (Math.abs(target - current) < 0.5) current = target;
+      scroller.scrollTop = current;
+      if (current === target) running = false; else requestAnimationFrame(step);
+    }
+    function start() {
+      if (running) return;
+      running = true;
+      last = 0;
+      current = scroller.scrollTop;
+      requestAnimationFrame(step);
+    }
+    function release() { running = false; follow = false; }
+
+    if (!reduceMotion && matchMedia('(pointer: fine)').matches) {
+      scroller.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? scroller.clientHeight : 1;
+        const from = running ? target : scroller.scrollTop;
+        target = Math.max(0, Math.min(max(), from + e.deltaY * unit));
+        follow = e.deltaY > 0 && target >= max() - 4;
+        start();
+      }, { passive: false });
+    }
+    scroller.addEventListener('touchmove', release, { passive: true });
+    scroller.addEventListener('pointerdown', (e) => { if (e.target === scroller) release(); });
+    scroller.addEventListener('keydown', (e) => {
+      if (/^(Page|Arrow|Home|End)/.test(e.key) || (e.key === ' ' && e.target === scroller)) release();
+    });
+    scroller.addEventListener('scroll', () => {
+      if (!running) follow = max() - scroller.scrollTop < 60;
+    }, { passive: true });
+
+    return {
+      toBottom() { follow = true; this.keep(); },
+      keep() {
+        if (!follow) return;
+        if (reduceMotion) scroller.scrollTop = max(); else start();
+      },
+    };
+  })();
 
   function updateSend() {
     const busy = !!controller;
     $('sendIcon').setAttribute('href', busy ? '#i-stop' : '#i-send');
     $('send').setAttribute('aria-label', busy ? 'หยุดตอบ' : 'ส่ง');
+    $('send').classList.toggle('busy', busy);
     $('send').disabled = !busy && !$('input').value.trim();
   }
 
   function resizeInput() {
     const t = $('input');
+    const before = t.offsetHeight;
+    t.style.transition = 'none';
     t.style.height = 'auto';
-    t.style.height = `${t.scrollHeight}px`;
+    const after = t.scrollHeight;
+    t.style.height = `${before}px`;
+    void t.offsetHeight; // ให้เบราว์เซอร์เริ่มขยับจากความสูงเดิม
+    t.style.transition = '';
+    t.style.height = `${after}px`;
   }
 
   function send(text) {
@@ -307,15 +382,30 @@
     const row = addMessage('bot');
     const bubble = row.querySelector('.bubble');
     bubble.innerHTML = '<span class="typing" role="img" aria-label="กำลังพิมพ์คำตอบ"><i></i><i></i><i></i></span>';
-    toBottom();
+    Smooth.toBottom();
 
     let answer = '';
+    let shown = 0;
+    let last = 0;
     let frame = 0;
+    let caughtUp = null;
     const draw = () => {
       frame = 0;
-      const stick = nearBottom();
+      shown = answer.length;
       bubble.innerHTML = markdown(answer);
-      if (stick) toBottom();
+      Smooth.keep();
+    };
+    // คำตอบมาเป็นก้อน จึงทยอยแสดงให้ไหลต่อเนื่อง
+    const flow = (now) => {
+      frame = 0;
+      const dt = Math.min(64, now - (last || now - 16));
+      last = now;
+      const left = answer.length - shown;
+      shown += Math.min(left, Math.max(dt * 0.12, left * (1 - Math.pow(0.92, dt / 16.67))));
+      bubble.innerHTML = markdown(answer.slice(0, Math.floor(shown)));
+      Smooth.keep();
+      if (shown < answer.length) frame = requestAnimationFrame(flow);
+      else { last = 0; if (caughtUp) caughtUp(); }
     };
     const note = (text) => {
       const p = document.createElement('p');
@@ -345,10 +435,17 @@
     try {
       const { truncated } = await streamChat(history.slice(), mine.signal, (t) => {
         answer += t;
-        if (!frame) frame = requestAnimationFrame(draw);
+        if (!frame) frame = requestAnimationFrame(reduceMotion ? draw : flow);
       });
+      if (frame && !reduceMotion && !document.hidden) {
+        await new Promise((resolve) => {
+          caughtUp = resolve;
+          mine.signal.addEventListener('abort', resolve, { once: true });
+          document.addEventListener('visibilitychange', resolve, { once: true });
+        });
+      }
       cancelAnimationFrame(frame);
-      if (mine.signal.aborted) return;
+      if (mine.signal.aborted) throw new DOMException('', 'AbortError');
       if (!answer.trim()) throw new Error('โมเดลไม่ได้ส่งคำตอบกลับมา กรุณาลองถามใหม่');
       draw();
       if (truncated) note('คำตอบยาวเกินกำหนดจึงถูกตัด พิมพ์ "ต่อ" เพื่อให้ตอบต่อได้');
@@ -368,7 +465,7 @@
       if (controller === mine) {
         controller = null;
         updateSend();
-        if (nearBottom()) toBottom();
+        Smooth.keep();
       }
     }
   }
@@ -380,7 +477,9 @@
     history = [];
     $('messages').innerHTML = '';
     $('messages').hidden = true;
+    $('welcome').classList.remove('leaving');
     $('welcome').hidden = false;
+    scroller.scrollTop = 0;
     $('newChat').hidden = true;
     updateSend();
     $('input').focus();
@@ -468,18 +567,55 @@
   }
 
   /* ---------- ธีม ---------- */
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    $('themeIcon').setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
+  let themeBusy = false;
+  function toggleTheme() {
+    if (themeBusy) return;
+    const root = document.documentElement;
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    const apply = () => { root.dataset.theme = next; };
+    store.set('localStorage', 'theme', next);
+    if (reduceMotion || !document.startViewTransition) { apply(); return; }
+
+    const r = $('themeBtn').getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    themeBusy = true;
+    root.classList.add('vt');
+    const vt = document.startViewTransition(apply);
+    vt.ready.then(() => root.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 800, easing: 'cubic-bezier(.65, .05, .36, 1)', pseudoElement: '::view-transition-new(root)' },
+    )).catch(() => { /* ธีมเปลี่ยนแล้ว แค่ไม่มีภาพเคลื่อนไหว */ });
+    vt.finished.finally(() => { root.classList.remove('vt'); themeBusy = false; });
+  }
+
+  /* ---------- แสงตามเมาส์ ---------- */
+  if (!reduceMotion && matchMedia('(pointer: fine)').matches) {
+    let mx = 0, my = 0, gx = 0, gy = 0, moving = false;
+    const loop = () => {
+      gx += (mx - gx) * 0.14;
+      gy += (my - gy) * 0.14;
+      $('glow').style.transform = `translate3d(${gx - 260}px, ${gy - 260}px, 0)`;
+      moving = Math.abs(mx - gx) + Math.abs(my - gy) > 0.5;
+      if (moving) requestAnimationFrame(loop);
+    };
+    addEventListener('pointermove', (e) => {
+      mx = e.clientX;
+      my = e.clientY;
+      if (!$('glow').classList.contains('on')) { gx = mx; gy = my; $('glow').classList.add('on'); }
+      if (!moving) { moving = true; requestAnimationFrame(loop); }
+    }, { passive: true });
   }
 
   /* ---------- เริ่มทำงาน ---------- */
   for (const [id, p] of Object.entries(PROVIDERS)) $('provider').add(new Option(p.name, id));
 
-  for (const q of CONFIG.faq) {
+  for (const [i, q] of CONFIG.faq.entries()) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'card';
+    b.style.setProperty('--i', i);
     b.style.setProperty('--c', `var(--${q.color})`);
     b.innerHTML = `<span class="tile">${icon(q.icon)}</span><span class="txt"><b></b><small></small></span>${icon('arrow')}`;
     b.querySelector('b').textContent = q.title;
@@ -503,11 +639,7 @@
   $('newChat').onclick = newChat;
   $('openContact').onclick = () => $('contact').showModal();
   $('openSettings').onclick = () => openSettings();
-  $('themeBtn').onclick = () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    store.set('localStorage', 'theme', next);
-    applyTheme(next);
-  };
+  $('themeBtn').onclick = toggleTheme;
 
   $('provider').onchange = (e) => fillSettings(e.target.value);
   $('toggleKey').onclick = () => { $('apiKey').type = $('apiKey').type === 'password' ? 'text' : 'password'; };
@@ -540,7 +672,6 @@
   });
 
   buildContact();
-  applyTheme(document.documentElement.dataset.theme);
   updateKeyDot();
   updateSend();
 })();
