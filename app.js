@@ -590,14 +590,13 @@
     vt.finished.finally(() => { root.classList.remove('vt'); themeBusy = false; });
   }
 
-  /* ---------- หัวเรื่องหน้าแรกลอยช้าและจางลงเมื่อเลื่อน ---------- */
+  /* ---------- หัวเรื่องหน้าแรกจางลงเมื่อเลื่อน ---------- */
   if (!reduceMotion) {
     const heads = document.querySelectorAll('.welcome > .logo, .welcome > h2, .welcome > .lead');
     scroller.addEventListener('scroll', () => {
       if ($('welcome').hidden) return;
       const y = scroller.scrollTop;
       heads.forEach((el) => {
-        el.style.translate = `0 ${y * 0.22}px`;
         el.style.opacity = Math.max(0, 1 - y / (scroller.clientHeight * 0.85));
       });
     }, { passive: true });
